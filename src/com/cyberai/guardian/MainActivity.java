@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private final List<Button> tabButtons = new ArrayList<>();
 
     private AvatarView avatarView;
+    private TextView avatarState;
     private TextView avatarTranscript;
     private TextView missionStatus;
     private TextView missionResult;
@@ -333,8 +334,10 @@ public class MainActivity extends Activity {
 
         avatarView = new AvatarView(this);
         col.addView(avatarView, new LinearLayout.LayoutParams(dp(280), dp(280)));
+        watchAvatarState();
 
         TextView state = text("LIVE AVATAR · idle", 12, Color.parseColor("#E8CFA0"));
+        avatarState = state;
         col.addView(state);
 
         Button speak = button("Speak latest reply", "#22162E", "#E8CFA0");
@@ -372,6 +375,31 @@ public class MainActivity extends Activity {
         ScrollView scroll = scroll();
         scroll.addView(col);
         content.addView(scroll, lp(-1, -1, 0, 0));
+    }
+
+    private void setAvatarState(String label) {
+        if (avatarState == null) return;
+        avatarState.setText(label);
+    }
+
+    /** Poll the avatar's own state so the caption follows the animation. */
+    private void watchAvatarState() {
+        ui.postDelayed(() -> {
+            if (avatarView == null) return;
+            int s = avatarView.getState();
+            if (s == AvatarView.STATE_SPEAKING) {
+                setAvatarState("LIVE AVATAR · speaking");
+            } else if (s == AvatarView.STATE_THINKING) {
+                setAvatarState("LIVE AVATAR · thinking");
+            } else if (s == AvatarView.STATE_LISTENING) {
+                setAvatarState("LIVE AVATAR · listening");
+            } else if (s == AvatarView.STATE_APPROVAL) {
+                setAvatarState("LIVE AVATAR · awaiting approval");
+            } else {
+                setAvatarState("LIVE AVATAR · idle");
+            }
+            watchAvatarState();
+        }, 120);
     }
 
     private void speakLast() {
@@ -412,6 +440,7 @@ public class MainActivity extends Activity {
         ui.post(() -> {
             if (avatarTranscript != null) avatarTranscript.setText(text);
             if (avatarView != null) avatarView.setSpeaking(true);
+            setAvatarState("LIVE AVATAR · speaking");
         });
         io.execute(() -> {
             try {

@@ -128,10 +128,15 @@ public class AvatarView extends View {
         release();
         final byte[] pcm = extractPcm(wavBytes);
         if (pcm == null || pcm.length == 0) return;
-        envelope = buildEnvelope(pcm);
+        envelope = buildEnvelope(pcm, sampleRate);
         setState(STATE_SPEAKING);
         final int bytes = pcm.length;
         final int bufferSize = Math.max(bytes, 4096);
+        final long durationMs = Math.max(1L, (long) (pcm.length / 2.0) * 1000L
+                / Math.max(8000, sampleRate));
+
+        // Audio output is best effort: headless emulators and devices with no
+        // audio route can refuse to play, and the avatar must still animate.
         AudioTrack t = null;
         try {
             t = new AudioTrack(
@@ -152,18 +157,20 @@ public class AvatarView extends View {
             t.play();
             track = t;
         } catch (Exception e) {
-            if (t != null) t.release();
-            setState(STATE_IDLE);
-            return;
+            if (t != null) {
+                try { t.release(); } catch (Exception ignored) { }
+            }
+            track = null;
         }
+
         playStartMs = SystemClock.uptimeMillis();
         audioThread = new Thread(() -> {
-            while (track != null) {
-                if (track.getPlayState() != AudioTrack.PLAYSTATE_PLAYING) break;
+            // Wall-clock driven so lip-sync works even with no audio backend.
+            while (true) {
                 long elapsed = SystemClock.uptimeMillis() - playStartMs;
+                if (elapsed >= durationMs) break;
                 int idx = (int) (elapsed / ENVELOPE_STEP_MS);
-                if (idx >= envelope.length) break;
-                amplitude = envelope[idx];
+                amplitude = (idx >= 0 && idx < envelope.length) ? envelope[idx] : 0f;
                 try {
                     Thread.sleep(16);
                 } catch (InterruptedException e) {
@@ -196,9 +203,9 @@ public class AvatarView extends View {
      * Build a per-frame loudness envelope from 16-bit mono PCM.
      * One frame per {@link #ENVELOPE_STEP_MS} milliseconds; values are 0..1.
      */
-    private static float[] buildEnvelope(byte[] pcm) {
-        int samples = pcm.length / 2;
-        int bytesPerStep = 22050 * ENVELOPE_STEP_MS / 1000 * 2;
+    private static float[] buildEnvelope(byte[] pcm, int sampleRate) {
+        int rate = (sampleRate > 0) ? sampleRate : 22050;
+        int bytesPerStep = rate * ENVELOPE_STEP_MS / 1000 * 2;
         if (bytesPerStep < 2) bytesPerStep = 2;
         int frames = Math.max(1, pcm.length / bytesPerStep);
         float[] env = new float[frames];
