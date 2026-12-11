@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#0A0710</color>
+    <color name="maroon_deep">#3B0A1C</color>
+    <color name="panel_bg">#120C1A</color>
+    <color name="card_bg">#1A1124</color>
+    <color name="maroon_mid">#6B0F2A</color>
+    <color name="maroon_bright">#A31338</color>
+    <color name="champagne">#E8CFA0</color>
+    <color name="text_primary">#F5EEF6</color>
+</resources>
