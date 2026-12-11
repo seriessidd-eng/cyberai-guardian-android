@@ -49,13 +49,23 @@ find "$BUILD/classes" -name '*.class' > "$BUILD/classlist.txt"
 
 echo "==> package"
 cp "$BUILD/generated/base.apk" "$BUILD/unsigned.apk"
-cd "$BUILD"
-# add classes.dex
-"$BT/aapt" add -f unsigned.apk "$BUILD/dex/classes.dex" 2>/dev/null || \
-  zip -j -q unsigned.apk "$BUILD/dex/classes.dex"
+python3 - "$BUILD/unsigned.apk" "$BUILD/dex/classes.dex" <<'PY'
+import sys, zipfile, shutil, os
+apk, dex = sys.argv[1], sys.argv[2]
+tmp = apk + ".tmp"
+with zipfile.ZipFile(apk, 'r') as zin, \
+     zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        if item.filename == 'classes.dex':
+            continue
+        zout.writestr(item, zin.read(item.filename))
+    zout.write(dex, 'classes.dex')
+shutil.move(tmp, apk)
+print("classes.dex embedded:", os.path.getsize(dex), "bytes")
+PY
 
 echo "==> zipalign"
-"$BT/zipalign" -f -p 4 unsigned.apk aligned.apk
+"$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
 
 echo "==> signing"
 if [ ! -f "$KEYSTORE" ]; then
@@ -69,7 +79,7 @@ fi
 "$BT/apksigner" sign \
   --ks "$KEYSTORE" --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" \
   --ks-key-alias "$KEY_ALIAS" \
-  --out "$PROJECT_DIR/CYBERAI-Guardian.apk" aligned.apk
+  --out "$PROJECT_DIR/CYBERAI-Guardian.apk" "$BUILD/aligned.apk"
 
 echo "==> verify"
 "$BT/apksigner" verify --print-certs "$PROJECT_DIR/CYBERAI-Guardian.apk" | head -20

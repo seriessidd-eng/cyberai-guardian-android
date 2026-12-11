@@ -228,6 +228,7 @@ public class MainActivity extends Activity {
         col.addView(text("RECENT MISSIONS", 11, Color.parseColor("#8A7A92")));
         missionList = column();
         col.addView(missionList);
+        content.addView(scroll, lp(-1, -1, 0, 0));
         refreshMissions();
     }
 
@@ -442,6 +443,7 @@ public class MainActivity extends Activity {
                 12, Color.parseColor("#C3B2C9")));
         fleetList = column();
         col.addView(fleetList);
+        content.addView(scroll, lp(-1, -1, 0, 0));
         refreshFleet();
     }
 
@@ -476,8 +478,21 @@ public class MainActivity extends Activity {
                                 Color.parseColor("#E8CFA0"));
                         name.setTypeface(Typeface.DEFAULT_BOLD);
                         row.addView(name);
-                        row.addView(text(a.optString("model", "model n/a"), 11,
-                                Color.parseColor("#C3B2C9")));
+                        String displayName = a.optString("name", "");
+                        if (!displayName.isEmpty() && !displayName.equals(a.optString("id", ""))) {
+                            row.addView(text(displayName, 12, Color.parseColor("#C3B2C9")));
+                        }
+                        row.addView(text("model  " + a.optString("model", "n/a"), 11,
+                                Color.parseColor("#8A7A92")));
+                        JSONArray fb = a.optJSONArray("fallbacks");
+                        if (fb != null && fb.length() > 0) {
+                            StringBuilder sb = new StringBuilder("fallbacks  ");
+                            for (int k = 0; k < fb.length(); k++) {
+                                if (k > 0) sb.append(" · ");
+                                sb.append(fb.optString(k, ""));
+                            }
+                            row.addView(text(sb.toString(), 10, Color.parseColor("#8A7A92")));
+                        }
                         row.addView(text(a.optString("workspace", ""), 10,
                                 Color.parseColor("#8A7A92")));
                         Button dispatch = button("Dispatch", "#22162E", "#E8CFA0");
@@ -517,6 +532,7 @@ public class MainActivity extends Activity {
         col.addView(circleList);
         col.addView(text("ROOM STATE", 11, Color.parseColor("#8A7A92")));
         circleList.addView(shareState);
+        content.addView(scroll, lp(-1, -1, 0, 0));
         refreshCircle();
     }
 
@@ -573,6 +589,7 @@ public class MainActivity extends Activity {
                 12, Color.parseColor("#C3B2C9")));
         evidenceList = column();
         col.addView(evidenceList);
+        content.addView(scroll, lp(-1, -1, 0, 0));
         refreshEvidence();
     }
 
@@ -620,6 +637,7 @@ public class MainActivity extends Activity {
                 + "require your explicit approval.", 12, Color.parseColor("#C3B2C9")));
         approvalsList = column();
         col.addView(approvalsList);
+        content.addView(scroll, lp(-1, -1, 0, 0));
         refreshApprovals();
     }
 
@@ -723,7 +741,7 @@ public class MainActivity extends Activity {
         });
         col.addView(connect, lp(-1, dp(50), 0, 0));
 
-        AlertDialog sheet = new AlertDialog.Builder(this)
+        sheet = new AlertDialog.Builder(this)
                 .setView(col)
                 .setCancelable(false)
                 .create();
@@ -747,10 +765,19 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 JSONObject state = api.get("/api/state");
+                JSONObject gw = state.optJSONObject("gateway");
                 ui.post(() -> {
                     connBadge.setTextColor(Color.parseColor("#35C08A"));
-                    statusBar.setText("gateway " + state.optString("gateway", "")
-                            .replace("{", "").replace("}", ""));
+                    if (gw != null) {
+                        String ver = gw.optString("version", "");
+                        String proto = gw.optString("protocol", "");
+                        String st = gw.optString("state", "");
+                        statusBar.setText("gateway " + st
+                                + (ver.isEmpty() ? "" : " · v" + ver)
+                                + (proto.isEmpty() ? "" : " · proto " + proto));
+                    } else {
+                        statusBar.setText("gateway connected");
+                    }
                 });
             } catch (Exception e) {
                 ui.post(() -> {
