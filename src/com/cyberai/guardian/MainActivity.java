@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     private LinearLayout evidenceList;
     private LinearLayout approvalsList;
     private LinearLayout circleList;
+    private TextView circleShareState;
     private WebView circleWeb;
     private Spinner agentSpinner;
     private EditText goalInput;
@@ -608,7 +609,12 @@ public class MainActivity extends Activity {
     // ----------------------------------------------------------- circle tab
     private void buildCircleTab() {
         LinearLayout col = column();
-        content.addView(col, lp(-1, -1, 0, 0));
+        // The Circle tab is the only tab that was not wrapped in a ScrollView,
+        // so the room surface (380dp) pushed the room-state roster off-screen
+        // with no way to reach it.
+        ScrollView scroll = scroll();
+        scroll.addView(col, lp(-1, -2, 0, 0));
+        content.addView(scroll, lp(-1, -1, 0, 0));
 
         col.addView(text("Circle room", 17, Color.parseColor("#F5EEF6")));
         col.addView(text("Live multi-party WebRTC room served by the Guardian host — camera, mic and screen share.",
@@ -677,14 +683,27 @@ public class MainActivity extends Activity {
         col.addView(actions, lp(-1, dp(50), 0, 0));
 
         TextView shareState = text("screen share: off", 11, Color.parseColor("#C3B2C9"));
+        this.circleShareState = shareState;
+        // The ROOM STATE label must come before the list it titles, and the
+        // list is cleared on every refresh so entries never accumulate.
+        col.addView(text("ROOM STATE", 11, Color.parseColor("#8A7A92")));
+        col.addView(shareState);
         circleList = new LinearLayout(this);
         circleList.setOrientation(LinearLayout.VERTICAL);
         col.addView(circleList);
-        col.addView(text("ROOM STATE", 11, Color.parseColor("#8A7A92")));
-        circleList.addView(shareState);
 
         loadCircleRoom();
         refreshCircle();
+        // Poll the live roster so people joining/leaving appear without a
+        // manual refresh. The roster endpoint is cheap and read-only.
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                refreshCircle();
+                ui.postDelayed(this, 5000);
+            }
+        }, 5000);
     }
 
     private void loadCircleRoom() {
@@ -715,25 +734,41 @@ public class MainActivity extends Activity {
     private void refreshCircle() {
         io.execute(() -> {
             try {
-                JSONObject state = api.get("/api/state");
-                JSONArray sessions = state.optJSONArray("sessions");
+                // The real roster comes from LiveKit via the Guardian server —
+                // not from OpenClaw sessions, which are a different thing.
+                JSONObject room = api.get("/api/circle/participants");
+                JSONArray people = room.optJSONArray("participants");
                 List<String> lines = new ArrayList<>();
-                if (sessions != null) {
-                    for (int i = 0; i < Math.min(sessions.length(), 3); i++) {
-                        JSONObject s = sessions.optJSONObject(i);
-                        if (s == null) continue;
-                        lines.add("• " + s.optString("agentId", "?")
-                                + (s.optBoolean("hasActiveRun", false) ? " · active" : ""));
+                if (people != null) {
+                    for (int i = 0; i < people.length(); i++) {
+                        JSONObject p = people.optJSONObject(i);
+                        if (p == null) continue;
+                        JSONArray tracks = p.optJSONArray("tracks");
+                        List<String> kinds = new ArrayList<>();
+                        if (tracks != null) {
+                            for (int t = 0; t < tracks.length(); t++) {
+                                String k = tracks.optString(t, "");
+                                if (!k.isEmpty() && !kinds.contains(k)) kinds.add(k);
+                            }
+                        }
+                        String who = p.optString("identity", "?");
+                        String state = p.optString("state", "");
+                        String media = kinds.isEmpty() ? "no media" : String.join("+", kinds);
+                        lines.add("• " + who + " · " + (state.isEmpty() ? "joined" : state.toLowerCase())
+                                + " · " + media);
                     }
                 }
+                if (lines.isEmpty()) lines.add("• room is empty");
+                final List<String> finalLines = lines;
                 ui.post(() -> {
-                    if (circleList == null || lines.isEmpty()) return;
-                    for (String line : lines) {
+                    if (circleList == null) return;
+                    circleList.removeAllViews();
+                    for (String line : finalLines) {
                         circleList.addView(text(line, 12, Color.parseColor("#F5EEF6")));
                     }
                 });
             } catch (Exception ignored) {
-                // non-fatal
+                // non-fatal: the room surface itself still shows participants
             }
         });
     }
