@@ -58,18 +58,35 @@ Prebuilt, signed release APK:
 
 **https://github.com/seriessidd-eng/cyberai-guardian-android/releases/download/v1.0.0/CYBERAI-Guardian.apk**
 
-Current build: `d064baf219bd1a6edb5aa9f2bd08ebf04f36710a3b074c5c1e061fc81a780419`
+Current build: `d87419928252f8d63a7d3ce829c8e60c1dbbfe6a067f038db219a7995f45774d`
 (`com.cyberai.guardian`, versionName 1.0.0, versionCode 1, minSdk 29 / targetSdk 35).
 
 Sideload it, then on first launch tap **Connect** and enter:
 
-- **Server URL** — `http://192.168.100.44:4180` (the host's LAN address; change it if
-  the host IP changes)
+- **Server URL** — `http://127.0.0.1:4180` if you set up the adb reverse below, else
+  `http://192.168.100.44:4180` (the host's LAN address; change it if the host IP changes)
 - **Access token** — the value in `projects/cyberai-guardian-prototype/.run/access-token.txt`
   on the host (mode 0600)
 
 The phone and host must be on the same network. The token is stored in app-private
 `SharedPreferences` and is never embedded in the APK or the repo.
+
+### Recommended: adb reverse (needed for camera + mic)
+
+Chromium only exposes `getUserMedia` on a **secure context**. `http://localhost` and
+`http://127.0.0.1` qualify; a plain LAN IP does not, so a phone loading the room
+directly over `http://192.168.100.44:4180` can join but cannot open the camera.
+
+```bash
+adb reverse tcp:4180 tcp:4180    # Guardian server
+adb reverse tcp:7880 tcp:7880    # LiveKit signalling + media
+```
+
+With both reverses in place, the app probes `http://127.0.0.1:4180` first and falls
+back to the LAN address automatically (see `resolveAndConnect()` in `MainActivity.java`).
+The LiveKit URL is derived from the request host, so the phone connects over
+`ws://127.0.0.1:7880` — through the reverse — instead of a loopback address that
+points at the phone itself.
 
 ## Connect to the Guardian server
 
@@ -101,7 +118,13 @@ Default phone-reachable URL: `http://192.168.100.44:4180` (host LAN address).
   animates even with no audio route (headless emulator, muted media). The caption
   reads `LIVE AVATAR · idle | speaking | thinking | listening | awaiting approval`.
 - **Fleet** — every OpenClaw agent with model, fallbacks and workspace; one-tap Dispatch.
-- **Circle** — multi-party room surface + screen-share foreground service.
+- **Circle** — the real LiveKit room surface (multi-party video/mic) plus the
+  screen-share foreground service. The room page is served by the Guardian host and
+  rendered in a WebView with the token injected into `localStorage` at runtime.
+  Verified on-device: the phone joins `cyberai-circle`, publishes its mic track, and
+  subscribes to a second peer's camera + mic (two tiles side by side, remote video
+  playing at 320x180). If the device exposes no camera, the room degrades to
+  mic-only and then to receive-only instead of dropping the participant.
 - **Evidence** — live Gateway audit rows (sequence, kind, action, agent, tool).
 - **Gates** — pending approvals with Approve / Deny.
 
@@ -112,8 +135,11 @@ If the Gateway or server is down, the app surfaces the real error
 
 ## Known gaps
 
-- Circle Room is a room surface + local screen-share service; real multi-party media
-  still needs the LiveKit/Pipecat signalling layer.
+- The Circle Room now carries real multi-party media over LiveKit (verified
+  phone + browser peer). Still open: the **Android native SDK** client (the app uses
+  the WebView + LiveKit Web client route because Kotlin/Gradle are unavailable on the
+  host), TURN/STUN for phones outside the LAN, and per-participant mute/camera state
+  reconciliation in the tile badges.
 - MediaProjection consent is currently foreground-service only; the projection surface
   is not yet streamed to peers.
 - The avatar renders a stylised face, not a photoreal or LiveTalking-driven human.

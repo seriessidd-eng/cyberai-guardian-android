@@ -22,6 +22,11 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebChromeClient;
+import android.webkit.PermissionRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -57,6 +62,16 @@ public class MainActivity extends Activity {
     static final String PREFS = "cyberai_guardian";
     static final String DEFAULT_URL = "http://192.168.100.44:4180";
 
+    // Candidate Guardian origins, most specific first.
+    // 127.0.0.1 is reached through `adb reverse tcp:4180 tcp:4180` and is a
+    // secure context in Chromium, so WebRTC getUserMedia (camera/mic) works.
+    // The LAN address stays as the fallback for direct Wi-Fi access, where the
+    // Circle Room can still join but the browser blocks camera capture.
+    static final String[] URL_CANDIDATES = {
+            "http://127.0.0.1:4180",
+            "http://192.168.100.44:4180",
+    };
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(4);
 
@@ -79,6 +94,7 @@ public class MainActivity extends Activity {
     private LinearLayout evidenceList;
     private LinearLayout approvalsList;
     private LinearLayout circleList;
+    private WebView circleWeb;
     private Spinner agentSpinner;
     private EditText goalInput;
     private String[] agentIds = new String[0];
@@ -95,7 +111,54 @@ public class MainActivity extends Activity {
         if (prefs.getString("token", "").isEmpty()) {
             showConnectSheet();
         } else {
-            refreshAll();
+            resolveAndConnect();
+        }
+    }
+
+    /** Probe the candidate Guardian origins and bind to the first that answers. */
+    private void resolveAndConnect() {
+        final String token = prefs.getString("token", "");
+        final String preferred = prefs.getString("url", "");
+        io.execute(() -> {
+            // Probe in candidate order (localhost first — it is the secure
+            // context WebRTC needs), then the user's stored preference, then
+            // the LAN fallback. Never let a stored LAN URL win over a working
+            // localhost origin.
+            String winner = null;
+            for (String candidate : URL_CANDIDATES) {
+                if (ping(candidate)) { winner = candidate; break; }
+            }
+            if (winner == null && !preferred.isEmpty() && !preferred.equals(winner)
+                    && ping(preferred)) {
+                winner = preferred;
+            }
+            final String base = winner;
+            ui.post(() -> {
+                if (base == null) {
+                    statusBar.setText("guardian unreachable — tap to retry");
+                    return;
+                }
+                String previous = prefs.getString("url", "");
+                prefs.edit().putString("url", base).apply();
+                api = new Api(base, token);
+                refreshAll();
+                if (!base.equals(previous) && circleWeb != null) loadCircleRoom();
+            });
+        });
+    }
+
+    /** True when the Guardian host answers /api/ping at this origin. */
+    private boolean ping(String base) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/ping").openConnection();
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(2500);
+            c.setRequestMethod("GET");
+            int code = c.getResponseCode();
+            c.disconnect();
+            return code == 200;
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -544,25 +607,92 @@ public class MainActivity extends Activity {
 
     // ----------------------------------------------------------- circle tab
     private void buildCircleTab() {
-        ScrollView scroll = scroll();
         LinearLayout col = column();
-        scroll.addView(col);
-        col.addView(text("Circle room", 17, Color.parseColor("#F5EEF6")));
-        col.addView(text("Multi-party room: humans, their own agent representatives, "
-                + "live screen share, and the avatar on the call.", 12,
-                Color.parseColor("#C3B2C9")));
+        content.addView(col, lp(-1, -1, 0, 0));
 
+        col.addView(text("Circle room", 17, Color.parseColor("#F5EEF6")));
+        col.addView(text("Live multi-party WebRTC room served by the Guardian host — camera, mic and screen share.",
+                12, Color.parseColor("#C3B2C9")));
+
+        // Live room surface: the Guardian host serves the real LiveKit client
+        // page. The token is injected into the page's localStorage (never into
+        // the APK bundle) and the page reloads to auto-join.
+        circleWeb = new WebView(this);
+        WebSettings ws = circleWeb.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setUseWideViewPort(false);
+        ws.setLoadWithOverviewMode(false);
+        ws.setBuiltInZoomControls(false);
+        ws.setDisplayZoomControls(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ws.setSafeBrowsingEnabled(false);
+        }
+        circleWeb.setWebViewClient(new WebViewClient() {
+            private boolean injected = false;
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (injected) return;
+                injected = true;
+                String token = prefs.getString("token", "");
+                if (token.isEmpty()) return;
+                String identity = "android-" + android.os.Build.MODEL.replaceAll("[^A-Za-z0-9]", "").toLowerCase();
+                String js = "try{localStorage.setItem('guardianToken',"
+                        + JSONObject.quote(token) + ");localStorage.setItem('circleIdentity',"
+                        + JSONObject.quote(identity) + ");location.reload();}catch(e){}";
+                view.evaluateJavascript(js, null);
+            }
+        });
+        circleWeb.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                // The Circle Room page asks for camera + mic. Grant only those
+                // resources, and only once the OS permission is actually held.
+                boolean cameraOk = checkSelfPermission(Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED;
+                boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (cameraOk && micOk) {
+                    request.grant(request.getResources());
+                } else {
+                    request.deny();
+                    runOnUiThread(() -> toast("camera + mic permission needed for the Circle Room"));
+                }
+            }
+        });
+        circleWeb.setBackgroundColor(Color.parseColor("#0A0710"));
+        // Fixed height: the room surface is the point of this tab, and a
+        // weighted child collapses to zero once the agent list below grows.
+        // 380dp shows the room header plus a two-up tile row without scrolling.
+        col.addView(circleWeb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
         Button share = button("Start screen share", "#22162E", "#E8CFA0");
         share.setOnClickListener(v -> startScreenShare());
-        col.addView(share, lp(-1, dp(48), 0, 0));
+        actions.addView(share, lp(-1, dp(46), 0, 0));
+        col.addView(actions, lp(-1, dp(50), 0, 0));
 
         TextView shareState = text("screen share: off", 11, Color.parseColor("#C3B2C9"));
-        circleList = column();
+        circleList = new LinearLayout(this);
+        circleList.setOrientation(LinearLayout.VERTICAL);
         col.addView(circleList);
         col.addView(text("ROOM STATE", 11, Color.parseColor("#8A7A92")));
         circleList.addView(shareState);
-        content.addView(scroll, lp(-1, -1, 0, 0));
+
+        loadCircleRoom();
         refreshCircle();
+    }
+
+    private void loadCircleRoom() {
+        if (circleWeb == null) return;
+        String url = prefs.getString("url", DEFAULT_URL).trim();
+        if (url.isEmpty()) return;
+        if (!url.endsWith("/")) url = url + "/";
+        circleWeb.loadUrl(url + "circle.html?autojoin=1");
     }
 
     private void startScreenShare() {
@@ -589,7 +719,7 @@ public class MainActivity extends Activity {
                 JSONArray sessions = state.optJSONArray("sessions");
                 List<String> lines = new ArrayList<>();
                 if (sessions != null) {
-                    for (int i = 0; i < Math.min(sessions.length(), 8); i++) {
+                    for (int i = 0; i < Math.min(sessions.length(), 3); i++) {
                         JSONObject s = sessions.optJSONObject(i);
                         if (s == null) continue;
                         lines.add("• " + s.optString("agentId", "?")
@@ -762,11 +892,12 @@ public class MainActivity extends Activity {
 
         Button connect = button("Connect", "#6B0F2A", "#F5EEF6");
         connect.setOnClickListener(v -> {
-            prefs.edit().putString("url", url.getText().toString().trim())
+            final String entered = url.getText().toString().trim();
+            prefs.edit().putString("url", entered)
                     .putString("token", token.getText().toString().trim()).apply();
-            api = new Api(url.getText().toString().trim(), token.getText().toString().trim());
+            api = new Api(entered, token.getText().toString().trim());
             dismissSheet();
-            refreshAll();
+            resolveAndConnect();
         });
         col.addView(connect, lp(-1, dp(50), 0, 0));
 
