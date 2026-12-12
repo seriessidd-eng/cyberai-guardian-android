@@ -58,7 +58,7 @@ Prebuilt, signed release APK:
 
 **https://github.com/seriessidd-eng/cyberai-guardian-android/releases/download/v1.0.0/CYBERAI-Guardian.apk**
 
-Current build: `7d6f856849f1796ad33d8509cf19c14d26eeb936d19e57dbf3c62c3ca187900d`
+Current build: `9050f20dca64b5453003093f270413521144b6c03c14a93d5773c55b1b9fce48`
 (`com.cyberai.guardian`, versionName 1.0.0, versionCode 1, minSdk 29 / targetSdk 35).
 The release asset for `v1.0.0` serves this exact build.
 
@@ -126,6 +126,9 @@ Default phone-reachable URL: `http://192.168.100.44:4180` (host LAN address).
   subscribes to a second peer's camera + mic (two tiles side by side, remote video
   playing at 320x180). If the device exposes no camera, the room degrades to
   mic-only and then to receive-only instead of dropping the participant.
+  **ROOM STATE** below the room shows the live roster from
+  `/api/circle/participants` (identity, connection state, published media),
+  refreshed every 5 seconds.
 - **Evidence** — live Gateway audit rows (sequence, kind, action, agent, tool).
 - **Gates** — pending approvals with Approve / Deny.
 
