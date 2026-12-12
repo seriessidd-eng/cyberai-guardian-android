@@ -5,3 +5,6 @@ keystore/
 *.idsig
 artifacts/
 .DS_Store
+
+# Runtime state and secrets — never commit these.
+.run/
