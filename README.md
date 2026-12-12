@@ -58,8 +58,9 @@ Prebuilt, signed release APK:
 
 **https://github.com/seriessidd-eng/cyberai-guardian-android/releases/download/v1.0.0/CYBERAI-Guardian.apk**
 
-Current build: `d87419928252f8d63a7d3ce829c8e60c1dbbfe6a067f038db219a7995f45774d`
+Current build: `7d6f856849f1796ad33d8509cf19c14d26eeb936d19e57dbf3c62c3ca187900d`
 (`com.cyberai.guardian`, versionName 1.0.0, versionCode 1, minSdk 29 / targetSdk 35).
+The release asset for `v1.0.0` serves this exact build.
 
 Sideload it, then on first launch tap **Connect** and enter:
 
